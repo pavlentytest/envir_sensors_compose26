@@ -12,6 +12,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -43,7 +44,10 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.myapplication.ui.theme.MyApplicationTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -56,90 +60,62 @@ class MainActivity : ComponentActivity() {
         setContent {
             MyApplicationTheme {
                 Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
-                   OrientationImageScreen()
+                   AccelerometerScreen()
                 }
             }
         }
-    }
-}
-
-object OrientationState {
-    private val _angle = MutableStateFlow(0f)
-    val angle: StateFlow<Float> = _angle.asStateFlow()
-
-    fun update(newAngle: Float) {
-        _angle.value = newAngle
     }
 }
 
 @Composable
-fun OrientationImageScreen() {
+fun AccelerometerScreen() {
     val context = LocalContext.current
-    val sensorManager = remember { context.getSystemService(Context.SENSOR_SERVICE) as SensorManager }
-    val accelerometer = remember { sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) }
+    val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
 
-    val rotationAngle by OrientationState.angle.collectAsStateWithLifecycle()
-
-    DisposableEffect(Unit) {
-        val listener = object : SensorEventListener {
-            override fun onSensorChanged(event: SensorEvent) {
-                val x = event.values[0]
-                val y = event.values[1]
-                val angle = when {
-                    y > 5f -> -90f
-                    y < -5f -> 90f
-                    x > 5f -> 0f
-                    x < -5f -> 180f
-                    else -> 0f
+    val viewModel: SensorsViewModel = viewModel(
+        factory = remember(sensorManager) {
+            object : ViewModelProvider.Factory {
+                override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                    @Suppress("UNCHECKED_CAST")
+                    return SensorsViewModel(sensorManager) as T
                 }
-                OrientationState.update(angle)
             }
-
-            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
         }
+    )
 
-        sensorManager.registerListener(listener, accelerometer, SensorManager.SENSOR_DELAY_UI)
+    val values by viewModel.accelerometer.collectAsStateWithLifecycle()
 
-        onDispose {
-            sensorManager.unregisterListener(listener)
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center
+    ) {
+        values?.let { (x, y, z) ->
+            Text("X: $x\nY: $y\nZ: $z")
+        } ?: Text("Датчик недоступен")
+    }
+}
+
+class SensorsViewModel(
+    private val sensorManager: SensorManager
+) : ViewModel() {
+
+    private val _accelerometer = MutableStateFlow<Triple<Float, Float, Float>?>(null)
+    val accelerometer: StateFlow<Triple<Float, Float, Float>?> = _accelerometer.asStateFlow()
+
+    private val listener = object : SensorEventListener {
+        override fun onSensorChanged(event: SensorEvent) {
+            _accelerometer.value = Triple(event.values[0], event.values[1], event.values[2])
         }
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Text(
-            text = "Наклоняйте устройство",
-            style = MaterialTheme.typography.headlineMedium
-        )
+    init {
+        val accel = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        sensorManager.registerListener(listener, accel, SensorManager.SENSOR_DELAY_UI)
+    }
 
-        Spacer(Modifier.height(48.dp))
-
-        Image(
-            painter = painterResource(id = R.drawable.img),
-            contentDescription = "",
-            modifier = Modifier
-                .size(200.dp)
-                .rotate(rotationAngle)
-        )
-
-        Spacer(Modifier.height(48.dp))
-
-        Text(
-            text = "Угол поворота: ${rotationAngle.toInt()}°",
-            style = MaterialTheme.typography.titleLarge
-        )
-
-        Spacer(Modifier.height(24.dp))
-
-        Text(
-            text = "Наклоняйте телефон влево/вправо/вверх/вниз",
-            style = MaterialTheme.typography.bodyLarge,
-            textAlign = TextAlign.Center
-        )
+    override fun onCleared() {
+        sensorManager.unregisterListener(listener)
+        super.onCleared()
     }
 }
